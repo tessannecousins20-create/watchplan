@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>WatchPlan — Weekly Watchlist Planner</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body class="dark-mode">
+  <div class="app-layout">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <h2>WatchPlan</h2>
+      </div>
+
+      <nav class="side-nav">
+        <button type="button" class="nav-btn" data-view="dashboard">Dashboard</button>
+        <button type="button" class="nav-btn active" data-view="schedule">Weekly Schedule</button>
+        <button type="button" class="nav-btn" data-view="backlog">Backlog &amp; Watchlist</button>
+        <button type="button" class="nav-btn" data-view="platforms">Streaming Platforms</button>
+        <button type="button" class="nav-btn" data-view="stats">Stats &amp; Reviews</button>
+      </nav>
+
+      <div class="sidebar-bottom">
+        <button type="button" class="nav-btn" data-view="settings">Settings &amp; Profile</button>
+        <div class="profile-row">
+          <div class="avatar" id="avatar-initials">TE</div>
+          <span class="profile-name" id="profile-name">Tess</span>
+          <button type="button" id="theme-toggle-btn" class="icon-btn" title="Toggle theme" aria-label="Toggle color theme">🌙</button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="top-bar">
+        <div class="week-selector">
+          <button type="button" id="prev-week-btn" class="small-btn secondary-btn" aria-label="Previous week">&lt;</button>
+          <span id="week-label">Week 48: Nov 24 – Nov 30, 2025</span>
+          <button type="button" id="next-week-btn" class="small-btn secondary-btn" aria-label="Next week">&gt;</button>
+        </div>
+
+        <form id="global-search-form" class="global-search" role="search">
+          <label for="global-search-input" class="sr-only">Search watchlist or TVmaze</label>
+          <input type="text" id="global-search-input" placeholder="Search watchlist or TVmaze..." />
+          <button type="submit" class="small-btn">Search</button>
+        </form>
+
+        <div class="top-actions">
+          <div id="platform-quick-filters" class="platform-filters" aria-label="Platform filters"></div>
+          <button type="button" id="open-add-modal-btn" class="gold-btn">+ Add Show / Movie</button>
+          <div class="notif-wrap">
+            <button type="button" id="notif-btn" class="icon-btn" aria-expanded="false" aria-label="Notifications">
+              🔔 <span id="notif-badge" class="notif-badge">0</span>
+            </button>
+            <div id="notif-dropdown" class="notif-dropdown hidden"></div>
+          </div>
+        </div>
+      </header>
+
+      <div id="status-box" class="status-box hidden" role="status" aria-live="polite">
+        <span id="status-text"></span>
+        <button type="button" id="retry-btn" class="small-btn secondary-btn hidden">Retry</button>
+      </div>
+
+      <section id="search-results-panel" class="panel hidden" aria-label="Search results and show details">
+        <div class="panel-head">
+          <h3>Search Results</h3>
+          <button type="button" id="close-search-btn" class="small-btn secondary-btn">Close</button>
+        </div>
+        <div id="search-empty-state" class="small-note hidden"></div>
+        <div id="global-search-results" class="search-results-grid"></div>
+
+        <!-- Selected Show Details (Second TVmaze API Endpoint: /shows/{id}/episodes) -->
+        <div id="show-inspector" class="inspector-box hidden">
+          <div class="panel-head">
+            <div>
+              <h3 id="inspector-title">Select a show</h3>
+              <p id="inspector-meta" class="small-note"></p>
+            </div>
+            <div class="filter-row">
+              <label for="inspector-season-select" class="sr-only">Filter episodes by season</label>
+              <select id="inspector-season-select"></select>
+              <button type="button" id="inspector-add-btn" class="small-btn gold-btn">+ Schedule Selected Show</button>
+            </div>
+          </div>
+          <p id="inspector-status" class="small-note" role="status" aria-live="polite"></p>
+          <p id="inspector-summary-text" class="inspector-summary"></p>
+          <div id="inspector-episodes-list" class="episode-list"></div>
+        </div>
+      </section>
+
+      <section id="view-dashboard" class="view-section hidden">
+        <h2>Dashboard Overview</h2>
+        <div class="dash-grid">
+          <div class="panel">
+            <h3>Tonight's Watch Plan</h3>
+            <div id="dash-tonight"></div>
+          </div>
+          <div class="panel">
+            <h3>Up Next Episodes</h3>
+            <div id="dash-upnext"></div>
+          </div>
+          <div class="panel">
+            <h3>Recent Ratings</h3>
+            <div id="dash-ratings"></div>
+          </div>
+          <div class="panel">
+            <h3>Upcoming Premieres This Week</h3>
+            <div id="dash-premieres"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-schedule" class="view-section">
+        <div id="week-grid" class="week-grid"></div>
+      </section>
+
+      <section id="view-backlog" class="view-section hidden">
+        <div class="panel">
+          <div class="panel-head">
+            <h2>Backlog &amp; Watchlist</h2>
+            <div class="filter-row">
+              <label for="backlog-genre-filter" class="sr-only">Filter by genre</label>
+              <select id="backlog-genre-filter">
+                <option value="all">All Genres</option>
+                <option value="Sci-Fi">Sci-Fi</option>
+                <option value="Drama">Drama</option>
+                <option value="Comedy">Comedy</option>
+                <option value="Anime">Anime</option>
+                <option value="Thriller">Thriller</option>
+              </select>
+              <label for="backlog-runtime-filter" class="sr-only">Filter by runtime</label>
+              <select id="backlog-runtime-filter">
+                <option value="all">Any Runtime</option>
+                <option value="short">Under 45m</option>
+                <option value="medium">45m – 90m</option>
+                <option value="long">Over 90m</option>
+              </select>
+              <label for="backlog-mood-filter" class="sr-only">Filter by mood</label>
+              <select id="backlog-mood-filter">
+                <option value="all">Any Mood</option>
+                <option value="Chill">Chill</option>
+                <option value="Hype">Hype</option>
+                <option value="Mind-Bending">Mind-Bending</option>
+                <option value="Cozy">Cozy</option>
+              </select>
+            </div>
+          </div>
+          <p class="small-note">Drag a card onto the Weekly Schedule or click it to reschedule.</p>
+          <div id="backlog-list" class="backlog-grid"></div>
+        </div>
+      </section>
+
+      <section id="view-platforms" class="view-section hidden">
+        <div class="panel">
+          <h2>Streaming Platforms</h2>
+          <div id="platforms-list" class="platforms-grid"></div>
+        </div>
+      </section>
+
+      <section id="view-stats" class="view-section hidden">
+        <h2>Stats &amp; Reviews</h2>
+        <div class="stats-summary-row" id="stats-summary"></div>
+        <div class="dash-grid">
+          <div class="panel">
+            <h3 id="stats-chart-heading">Minutes Watched by Platform</h3>
+            <canvas id="stats-canvas" width="420" height="200" role="img" aria-labelledby="stats-chart-heading stats-canvas-text"></canvas>
+            <p id="stats-canvas-text" class="small-note"></p>
+          </div>
+          <div class="panel">
+            <h3>Past Star Ratings &amp; Notes</h3>
+            <div id="reviews-log"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-settings" class="view-section hidden">
+        <div class="panel">
+          <h2>Settings &amp; Profile</h2>
+          <div class="settings-form">
+            <label for="setting-name">Profile Name</label>
+            <input type="text" id="setting-name" value="Tess" />
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="setting-reminders" checked />
+              Enable reminders before premieres and Movie Nights
+            </label>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="setting-autoqueue" checked />
+              Auto-queue next episode onto next week when marked Watched
+            </label>
+
+            <button type="button" id="save-settings-btn">Save Preferences</button>
+          </div>
+        </div>
+      </section>
+
+      <footer class="site-footer">
+        <p>Show data from <a href="https://www.tvmaze.com/" target="_blank" rel="noopener noreferrer">TVmaze</a>.</p>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Add Modal -->
+  <div id="add-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="add-modal-title">
+    <div class="modal-content">
+      <div class="panel-head">
+        <h3 id="add-modal-title">Add Show or Movie</h3>
+        <button type="button" id="close-add-modal-btn" class="small-btn secondary-btn" aria-label="Close add modal">X</button>
+      </div>
+      <form id="add-item-form" class="modal-form">
+        <label for="add-title">Title</label>
+        <input type="text" id="add-title" required placeholder="e.g., Severance" />
+
+        <div class="form-row-2">
+          <div>
+            <label for="add-ep">Season / Episode</label>
+            <input type="text" id="add-ep" placeholder="S2 E1 or Movie" />
+          </div>
+          <div>
+            <label for="add-platform">Platform</label>
+            <select id="add-platform">
+              <option value="Netflix">Netflix</option>
+              <option value="Max">Max</option>
+              <option value="Hulu">Hulu</option>
+              <option value="Disney+">Disney+</option>
+              <option value="Crunchyroll">Crunchyroll</option>
+              <option value="Apple TV+">Apple TV+</option>
+              <option value="YouTube">YouTube</option>
+              <option value="Max/Cinema">Max/Cinema</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div>
+            <label for="add-day">Day</label>
+            <select id="add-day">
+              <option value="backlog">Save to Backlog</option>
+              <option value="0">Monday</option>
+              <option value="1">Tuesday</option>
+              <option value="2">Wednesday</option>
+              <option value="3">Thursday</option>
+              <option value="4">Friday</option>
+              <option value="5">Saturday</option>
+              <option value="6">Sunday</option>
+            </select>
+          </div>
+          <div>
+            <label for="add-time">Start Time</label>
+            <input type="text" id="add-time" placeholder="8:00 PM" />
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div>
+            <label for="add-runtime">Runtime (min)</label>
+            <input type="number" id="add-runtime" value="45" min="1" required />
+          </div>
+          <div>
+            <label for="add-genre">Genre</label>
+            <select id="add-genre">
+              <option value="Sci-Fi">Sci-Fi</option>
+              <option value="Drama" selected>Drama</option>
+              <option value="Comedy">Comedy</option>
+              <option value="Anime">Anime</option>
+              <option value="Thriller">Thriller</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row-2">
+          <div>
+            <label for="add-badge">Badge</label>
+            <input type="text" id="add-badge" placeholder="Movie Night, Premiere..." />
+          </div>
+          <div>
+            <label for="add-mood">Mood</label>
+            <select id="add-mood">
+              <option value="Chill">Chill</option>
+              <option value="Hype">Hype</option>
+              <option value="Mind-Bending">Mind-Bending</option>
+              <option value="Cozy">Cozy</option>
+            </select>
+          </div>
+        </div>
+
+        <label class="checkbox-row">
+          <input type="checkbox" id="add-highlight" />
+          Highlight with gold glow
+        </label>
+
+        <button type="submit" class="gold-btn">Add to Watchlist</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Detail Modal -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="detail-title">
+    <div class="modal-content detail-panel">
+      <div class="panel-head">
+        <h3 id="detail-title">Show Details</h3>
+        <button type="button" id="close-detail-modal-btn" class="small-btn secondary-btn" aria-label="Close detail modal">X</button>
+      </div>
+      <p id="detail-meta" class="small-note"></p>
+      <a id="detail-watch-link" class="watch-link-btn gold-btn" href="#" target="_blank" rel="noopener noreferrer">Watch Now</a>
+
+      <div class="modal-form">
+        <label for="det-prog">Progress: <span id="det-prog-val">0%</span></label>
+        <input type="range" id="det-prog" min="0" max="100" value="0" />
+
+        <label for="det-rating">Star Rating</label>
+        <select id="det-rating">
+          <option value="0">No Rating</option>
+          <option value="1">1 ★</option>
+          <option value="2">2 ★★</option>
+          <option value="3">3 ★★★</option>
+          <option value="4">4 ★★★★</option>
+          <option value="5">5 ★★★★★</option>
+        </select>
+
+        <label for="det-note">Notes</label>
+        <textarea id="det-note" rows="2"></textarea>
+
+        <label for="det-buddies">Watch Buddies &amp; Snacks</label>
+        <input type="text" id="det-buddies" placeholder="Friends, popcorn..." />
+
+        <label for="det-day">Day</label>
+        <select id="det-day">
+          <option value="backlog">Backlog</option>
+          <option value="0">Monday</option>
+          <option value="1">Tuesday</option>
+          <option value="2">Wednesday</option>
+          <option value="3">Thursday</option>
+          <option value="4">Friday</option>
+          <option value="5">Saturday</option>
+          <option value="6">Sunday</option>
+        </select>
+
+        <button type="button" id="det-save-btn">Save Changes</button>
+        <button type="button" id="det-watched-btn" class="secondary-btn">Mark Watched (100%)</button>
+        <button type="button" id="det-delete-btn" class="danger-btn">Delete Item</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
