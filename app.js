@@ -1,4 +1,4 @@
-const STORAGE_KEY = "watchlist_data_v2";
+ const STORAGE_KEY = "watchlist_data_v2";
 const DAY_NAMES = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 const FULL_DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const PLATFORMS = ["Netflix", "Max", "Hulu", "Disney+", "Crunchyroll", "Apple TV+", "YouTube", "Max/Cinema"];
@@ -111,82 +111,95 @@ const starterData = {
   ]
 };
 
-function cloneStarterData() {
+// make a fresh copy so edits don't mutate starterData
+function cloneStarter() {
   return JSON.parse(JSON.stringify(starterData));
 }
 
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+function escapeHtml(val) {
+  return String(val ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
 }
 
 function stripHtml(html) {
-  const doc = new DOMParser().parseFromString(String(html || ""), "text/html");
-  return (doc.body.textContent || "").replace(/\s+/g, " ").trim();
+  const temp = document.createElement("div");
+  temp.innerHTML = html || "";
+  return (temp.textContent || "").replace(/\s+/g, " ").trim();
 }
 
-function normalizeHttpsUrl(url) {
+function toHttps(url) {
   if (!url) return "";
   return String(url).replace(/^http:\/\//i, "https://");
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+// fetch with a timeout so slow requests don't hang forever
+async function fetchJson(url, ms = 8000) {
+  const ctrl = new AbortController();
+  const id = setTimeout(() => ctrl.abort(), ms);
   try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new Error("HTTP " + res.status);
     return await res.json();
   } finally {
-    clearTimeout(timer);
+    clearTimeout(id);
   }
 }
 
 function loadData() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return cloneStarterData();
-    const parsed = JSON.parse(raw);
-    if (!parsed || !Array.isArray(parsed.items)) return cloneStarterData();
-    const safeItems = parsed.items.filter((item) => item && typeof item === "object");
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (!saved) return cloneStarter();
+    const data = JSON.parse(saved);
+    if (!data || !Array.isArray(data.items)) return cloneStarter();
+
     return {
-      ...cloneStarterData(),
-      ...parsed,
-      subscribed: { ...starterData.subscribed, ...(parsed.subscribed || {}) },
-      items: safeItems
+      ...cloneStarter(),
+      ...data,
+      subscribed: { ...starterData.subscribed, ...(data.subscribed || {}) },
+      items: data.items.filter((x) => x && typeof x === "object")
     };
-  } catch (err) {
-    return cloneStarterData();
+  } catch (e) {
+    return cloneStarter();
   }
 }
 
 let appData = loadData();
-let draggedItemId = null;
-let selectedItemId = null;
+let draggedId = null;
+let selectedId = null;
 let lastQuery = "";
-let inspectedShow = null;
-let inspectedEpisodes = [];
+let currentShow = null;
+let currentEpisodes = [];
 
 function saveData() {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(appData));
     return true;
-  } catch (err) {
-    showStatus("Warning: could not save to localStorage in this browser context.", false);
+  } catch (e) {
+    showStatus("Warning: could not save to localStorage.", false);
     return false;
   }
 }
 
+function refreshViews() {
+  renderPlatformFilters();
+  renderWeek();
+  renderDashboard();
+  renderBacklog();
+  renderPlatforms();
+  renderNotifications();
+  if (!document.getElementById("view-stats").classList.contains("hidden")) {
+    renderStats();
+  }
+}
+
 function closeModals() {
-  ["add-modal", "detail-modal"].forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.classList.add("hidden");
-  });
-  selectedItemId = null;
+  document.getElementById("add-modal")?.classList.add("hidden");
+  document.getElementById("detail-modal")?.classList.add("hidden");
+  selectedId = null;
 }
 
 function closeNotifications() {
@@ -194,9 +207,9 @@ function closeNotifications() {
   document.getElementById("notif-btn").setAttribute("aria-expanded", "false");
 }
 
-function showStatus(text, showRetry) {
-  document.getElementById("status-text").textContent = text;
-  document.getElementById("retry-btn").classList.toggle("hidden", !showRetry);
+function showStatus(msg, canRetry) {
+  document.getElementById("status-text").textContent = msg;
+  document.getElementById("retry-btn").classList.toggle("hidden", !canRetry);
   document.getElementById("status-box").classList.remove("hidden");
 }
 
@@ -205,9 +218,9 @@ function hideStatus() {
 }
 
 function applyProfileAndTheme() {
-  const dark = appData.theme === "dark";
-  document.body.classList.toggle("dark-mode", dark);
-  document.getElementById("theme-toggle-btn").textContent = dark ? "🌙" : "☀️";
+  const isDark = appData.theme === "dark";
+  document.body.classList.toggle("dark-mode", isDark);
+  document.getElementById("theme-toggle-btn").textContent = isDark ? "🌙" : "☀️";
 
   const name = appData.profileName || "Tess";
   document.getElementById("profile-name").textContent = name;
@@ -225,17 +238,26 @@ function applyProfileAndTheme() {
 }
 
 function getWeekStart(offset) {
-  const start = new Date(2025, 10, 24);
-  start.setDate(start.getDate() + offset * 7);
-  return start;
+  const d = new Date(2025, 10, 24);
+  d.setDate(d.getDate() + offset * 7);
+  return d;
 }
 
 function getWeekLabel(offset) {
   const start = getWeekStart(offset);
   const end = new Date(start);
   end.setDate(start.getDate() + 6);
-  const fmt = { month: "short", day: "numeric" };
-  return "Week " + (48 + offset) + ": " + start.toLocaleDateString("en-US", fmt) + " – " + end.toLocaleDateString("en-US", fmt) + ", " + end.getFullYear();
+  const opts = { month: "short", day: "numeric" };
+  return (
+    "Week " +
+    (48 + offset) +
+    ": " +
+    start.toLocaleDateString("en-US", opts) +
+    " – " +
+    end.toLocaleDateString("en-US", opts) +
+    ", " +
+    end.getFullYear()
+  );
 }
 
 function formatMins(mins) {
@@ -258,33 +280,73 @@ function getPlatformClass(platform) {
 
 function getNextEpisodeLabel(ep) {
   if (!ep) return null;
-  const match = String(ep).trim().match(/^(.*?(?:E|Ep\.?\s*))(\d+)$/i);
-  if (!match) return null;
-  return `${match[1]}${Number(match[2]) + 1}`;
+  const m = String(ep).trim().match(/^(.*?(?:E|Ep\.?\s*))(\d+)$/i);
+  if (!m) return null;
+  return m[1] + (Number(m[2]) + 1);
 }
 
-function showView(name) {
+function queueNextEpisode(item) {
+  const nextEp = getNextEpisodeLabel(item.ep);
+  if (!nextEp) return null;
+
+  const baseWeek = item.weekOffset ?? appData.weekOffset;
+  const nextWeek = baseWeek + 1;
+  const nextDay = item.dayIndex ?? 0;
+
+  const exists = appData.items.some(
+    (x) =>
+      x.title.toLowerCase() === item.title.toLowerCase() &&
+      x.ep.toLowerCase() === nextEp.toLowerCase() &&
+      x.weekOffset === nextWeek
+  );
+  if (exists) return null;
+
+  const nextItem = {
+    id: "auto_" + Date.now() + "_" + Math.floor(Math.random() * 1000),
+    title: item.title,
+    ep: nextEp,
+    platform: item.platform,
+    genre: item.genre,
+    mood: item.mood,
+    runtime: item.runtime,
+    time: item.time || "8:00 PM",
+    weekOffset: nextWeek,
+    dayIndex: nextDay,
+    progress: 0,
+    highlight: false,
+    badge: "Auto-Queued",
+    poster: item.poster || "",
+    rating: 0,
+    note: "",
+    buddies: item.buddies || ""
+  };
+
+  appData.items.push(nextItem);
+  return nextItem;
+}
+
+function showView(viewName) {
   document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.view === name);
+    btn.classList.toggle("active", btn.dataset.view === viewName);
   });
   document.querySelectorAll(".view-section").forEach((sec) => {
     sec.classList.add("hidden");
   });
-  document.getElementById("view-" + name).classList.remove("hidden");
+  document.getElementById("view-" + viewName).classList.remove("hidden");
 
-  if (name === "dashboard") renderDashboard();
-  if (name === "schedule") renderWeek();
-  if (name === "backlog") renderBacklog();
-  if (name === "platforms") renderPlatforms();
-  if (name === "stats") renderStats();
+  if (viewName === "dashboard") renderDashboard();
+  if (viewName === "schedule") renderWeek();
+  if (viewName === "backlog") renderBacklog();
+  if (viewName === "platforms") renderPlatforms();
+  if (viewName === "stats") renderStats();
 }
 
 function renderPlatformFilters() {
   const wrap = document.getElementById("platform-quick-filters");
   wrap.innerHTML = "";
 
-  PLATFORMS.forEach((plat) => {
-    if (!appData.subscribed[plat]) return;
+  for (const plat of PLATFORMS) {
+    if (!appData.subscribed[plat]) continue;
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "plat-pill" + (appData.activePlatform === plat ? " active" : "");
@@ -296,27 +358,27 @@ function renderPlatformFilters() {
       renderWeek();
     });
     wrap.appendChild(btn);
-  });
+  }
 }
 
-function buildPosterNode(posterUrl, title) {
-  const safeUrl = normalizeHttpsUrl(posterUrl);
-  if (!safeUrl) {
-    const fallback = document.createElement("div");
-    fallback.className = "card-poster no-poster";
-    fallback.textContent = "No Image";
-    return fallback;
+function makePoster(url, title) {
+  const safe = toHttps(url);
+  if (!safe) {
+    const box = document.createElement("div");
+    box.className = "card-poster no-poster";
+    box.textContent = "No Image";
+    return box;
   }
 
   const img = document.createElement("img");
-  img.src = safeUrl;
-  img.alt = `${title} poster`;
+  img.src = safe;
+  img.alt = title + " poster";
   img.className = "card-poster";
   img.addEventListener("error", () => {
-    const fallback = document.createElement("div");
-    fallback.className = "card-poster no-poster";
-    fallback.textContent = "No Image";
-    img.replaceWith(fallback);
+    const box = document.createElement("div");
+    box.className = "card-poster no-poster";
+    box.textContent = "No Image";
+    img.replaceWith(box);
   });
   return img;
 }
@@ -329,8 +391,12 @@ function createCard(item) {
   if (item.highlight) card.classList.add("gold-glow");
   if (appData.activePlatform && item.platform !== appData.activePlatform) card.classList.add("dimmed");
 
-  card.addEventListener("dragstart", () => { draggedItemId = item.id; });
-  card.addEventListener("dragend", () => { draggedItemId = null; });
+  card.addEventListener("dragstart", () => {
+    draggedId = item.id;
+  });
+  card.addEventListener("dragend", () => {
+    draggedId = null;
+  });
   card.addEventListener("click", (e) => {
     e.stopPropagation();
     openDetail(item.id);
@@ -344,22 +410,22 @@ function createCard(item) {
 
   const top = document.createElement("div");
   top.className = "card-top";
-  const badge = document.createElement("span");
-  badge.className = `platform-badge ${getPlatformClass(item.platform)}`;
-  badge.textContent = item.platform;
-  top.appendChild(badge);
+  const platBadge = document.createElement("span");
+  platBadge.className = "platform-badge " + getPlatformClass(item.platform);
+  platBadge.textContent = item.platform;
+  top.appendChild(platBadge);
 
   if (item.progress === 100) {
-    const watched = document.createElement("span");
-    watched.className = "watched-tag";
-    watched.textContent = "✓ Watched";
-    top.appendChild(watched);
+    const doneTag = document.createElement("span");
+    doneTag.className = "watched-tag";
+    doneTag.textContent = "✓ Watched";
+    top.appendChild(doneTag);
   }
   card.appendChild(top);
 
   const body = document.createElement("div");
   body.className = "card-body";
-  body.appendChild(buildPosterNode(item.poster, item.title));
+  body.appendChild(makePoster(item.poster, item.title));
 
   const info = document.createElement("div");
   const titleEl = document.createElement("p");
@@ -368,8 +434,8 @@ function createCard(item) {
 
   const subEl = document.createElement("p");
   subEl.className = "card-sub";
-  const timePart = item.time ? item.time + " • " : "";
-  subEl.textContent = `${item.ep || "Episode"} • ${timePart}${item.runtime}m`;
+  const timeText = item.time ? item.time + " • " : "";
+  subEl.textContent = (item.ep || "Episode") + " • " + timeText + item.runtime + "m";
 
   info.appendChild(titleEl);
   info.appendChild(subEl);
@@ -380,26 +446,26 @@ function createCard(item) {
   track.className = "progress-track";
   const fill = document.createElement("div");
   fill.className = item.progress === 100 ? "progress-fill done" : "progress-fill";
-  fill.style.width = `${item.progress}%`;
+  fill.style.width = item.progress + "%";
   track.appendChild(fill);
   card.appendChild(track);
 
   if (item.badge || item.buddies) {
-    const badges = document.createElement("div");
-    badges.className = "badge-row";
+    const row = document.createElement("div");
+    row.className = "badge-row";
     if (item.badge) {
       const b = document.createElement("span");
       b.className = "event-badge";
       b.textContent = item.badge;
-      badges.appendChild(b);
+      row.appendChild(b);
     }
     if (item.buddies) {
       const b = document.createElement("span");
       b.className = "event-badge";
       b.textContent = item.buddies;
-      badges.appendChild(b);
+      row.appendChild(b);
     }
-    card.appendChild(badges);
+    card.appendChild(row);
   }
 
   return card;
@@ -410,16 +476,16 @@ function renderWeek() {
   const grid = document.getElementById("week-grid");
   grid.innerHTML = "";
 
-  const weekStart = getWeekStart(appData.weekOffset);
+  const start = getWeekStart(appData.weekOffset);
 
   for (let day = 0; day < 7; day++) {
-    const date = new Date(weekStart);
-    date.setDate(weekStart.getDate() + day);
+    const date = new Date(start);
+    date.setDate(start.getDate() + day);
 
-    const dayItems = appData.items.filter(
+    const items = appData.items.filter(
       (item) => item.weekOffset === appData.weekOffset && item.dayIndex === day
     );
-    const totalMins = dayItems.reduce((sum, item) => sum + (Number(item.runtime) || 0), 0);
+    const totalMins = items.reduce((sum, item) => sum + (Number(item.runtime) || 0), 0);
 
     const col = document.createElement("div");
     col.className = "day-col";
@@ -431,27 +497,28 @@ function renderWeek() {
     col.addEventListener("drop", (e) => {
       e.preventDefault();
       col.classList.remove("drag-over");
-      const item = appData.items.find((x) => x.id === draggedItemId);
+      const item = appData.items.find((x) => x.id === draggedId);
       if (item) {
         item.weekOffset = appData.weekOffset;
         item.dayIndex = day;
         saveData();
-        renderWeek();
-        renderBacklog();
-        renderDashboard();
-        renderNotifications();
+        refreshViews();
       }
-      draggedItemId = null;
+      draggedId = null;
     });
 
     const head = document.createElement("div");
     head.className = "day-head";
-    head.innerHTML = `<span>${DAY_NAMES[day]} ${date.getDate()}</span><span class="day-total">${formatMins(totalMins)}</span>`;
+    head.innerHTML =
+      "<span>" + DAY_NAMES[day] + " " + date.getDate() + "</span>" +
+      '<span class="day-total">' + formatMins(totalMins) + "</span>";
     col.appendChild(head);
 
     const list = document.createElement("div");
     list.className = "day-cards";
-    dayItems.forEach((item) => list.appendChild(createCard(item)));
+    for (const item of items) {
+      list.appendChild(createCard(item));
+    }
     col.appendChild(list);
     grid.appendChild(col);
   }
@@ -476,7 +543,7 @@ function renderDashboard() {
   rated.forEach((i) => {
     const p = document.createElement("p");
     p.className = "small-note";
-    p.textContent = `${i.title} (${i.ep}): ${"★".repeat(i.rating)}${i.note ? " — " + i.note : ""}`;
+    p.textContent = i.title + " (" + i.ep + "): " + "★".repeat(i.rating) + (i.note ? " — " + i.note : "");
     ratings.appendChild(p);
   });
   if (!rated.length) ratings.textContent = "No ratings yet.";
@@ -516,11 +583,12 @@ function renderPlatforms() {
   const wrap = document.getElementById("platforms-list");
   wrap.innerHTML = "";
 
-  PLATFORMS.forEach((plat) => {
+  for (const plat of PLATFORMS) {
     const card = document.createElement("div");
     card.className = "platform-card";
-    const span = document.createElement("span");
-    span.textContent = plat;
+
+    const label = document.createElement("span");
+    label.textContent = plat;
 
     const box = document.createElement("input");
     box.type = "checkbox";
@@ -535,49 +603,50 @@ function renderPlatforms() {
       renderWeek();
     });
 
-    card.appendChild(span);
+    card.appendChild(label);
     card.appendChild(box);
     wrap.appendChild(card);
-  });
+  }
 }
 
 function renderStats() {
   const watched = appData.items.filter((i) => i.progress === 100);
   const totalMins = watched.reduce((sum, i) => sum + (Number(i.runtime) || 0), 0);
-  const totalsByPlatform = {};
+  const byPlat = {};
 
-  watched.forEach((i) => {
-    totalsByPlatform[i.platform] = (totalsByPlatform[i.platform] || 0) + (Number(i.runtime) || 0);
-  });
+  for (const item of watched) {
+    byPlat[item.platform] = (byPlat[item.platform] || 0) + (Number(item.runtime) || 0);
+  }
 
-  document.getElementById("stats-summary").innerHTML = `
-    <div class="stat-box"><div class="stat-num">${escapeHtml(formatMins(totalMins))}</div><div class="small-note">Total Watched</div></div>
-    <div class="stat-box"><div class="stat-num">${watched.length}</div><div class="small-note">Completed</div></div>
-    <div class="stat-box"><div class="stat-num">${appData.items.length}</div><div class="small-note">In Library</div></div>
-  `;
+  document.getElementById("stats-summary").innerHTML =
+    '<div class="stat-box"><div class="stat-num">' + escapeHtml(formatMins(totalMins)) + '</div><div class="small-note">Total Watched</div></div>' +
+    '<div class="stat-box"><div class="stat-num">' + watched.length + '</div><div class="small-note">Completed</div></div>' +
+    '<div class="stat-box"><div class="stat-num">' + appData.items.length + '</div><div class="small-note">In Library</div></div>';
 
   const canvas = document.getElementById("stats-canvas");
   const ctx = canvas.getContext("2d");
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  const keys = Object.keys(totalsByPlatform);
+  const keys = Object.keys(byPlat);
   if (!keys.length) {
-    document.getElementById("stats-canvas-text").textContent = "Text summary: 0 minutes watched across all platforms. Mark items as Watched to update the chart.";
+    document.getElementById("stats-canvas-text").textContent =
+      "Text summary: 0 minutes watched across all platforms. Mark items as Watched to update the chart.";
   } else {
-    const maxVal = Math.max(...keys.map((k) => totalsByPlatform[k]));
-    keys.forEach((k, idx) => {
-      const h = Math.round((totalsByPlatform[k] / maxVal) * 120);
-      const x = 30 + idx * 72;
+    const maxVal = Math.max(...keys.map((k) => byPlat[k]));
+    keys.forEach((k, i) => {
+      const h = Math.round((byPlat[k] / maxVal) * 120);
+      const x = 30 + i * 72;
       const y = 160 - h;
       ctx.fillStyle = "#fbbf24";
       ctx.fillRect(x, y, 42, h);
       ctx.fillStyle = appData.theme === "dark" ? "#f1f5f9" : "#0f172a";
       ctx.font = "11px Arial";
-      ctx.fillText(totalsByPlatform[k] + "m", x + 6, y - 5);
+      ctx.fillText(byPlat[k] + "m", x + 6, y - 5);
       ctx.fillText(k.slice(0, 7), x + 2, 178);
     });
+
     document.getElementById("stats-canvas-text").textContent =
-      "Text summary: " + keys.map((k) => `${k} (${formatMins(totalsByPlatform[k])})`).join(", ") + ".";
+      "Text summary: " + keys.map((k) => k + " (" + formatMins(byPlat[k]) + ")").join(", ") + ".";
   }
 
   const log = document.getElementById("reviews-log");
@@ -587,10 +656,12 @@ function renderStats() {
     log.textContent = "No ratings or notes saved yet.";
     return;
   }
+
   rated.forEach((i) => {
     const div = document.createElement("div");
     div.className = "notif-item";
-    div.textContent = `${i.title} (${i.ep}) — ${i.rating ? "★".repeat(i.rating) : "Unrated"}${i.note ? ": " + i.note : ""}`;
+    div.textContent =
+      i.title + " (" + i.ep + ") — " + (i.rating ? "★".repeat(i.rating) : "Unrated") + (i.note ? ": " + i.note : "");
     log.appendChild(div);
   });
 }
@@ -599,7 +670,7 @@ function renderNotifications() {
   const dd = document.getElementById("notif-dropdown");
   if (!appData.reminders) {
     document.getElementById("notif-badge").textContent = "0";
-    dd.innerHTML = `<div class="notif-item">Reminders are turned off in Settings.</div>`;
+    dd.innerHTML = '<div class="notif-item">Reminders are turned off in Settings.</div>';
     return;
   }
 
@@ -611,8 +682,8 @@ function renderNotifications() {
 
   document.getElementById("notif-badge").textContent = alerts.length;
   dd.innerHTML = alerts.length
-    ? alerts.map((a) => `<div class="notif-item">${escapeHtml(a.title)} — ${escapeHtml(a.badge)}</div>`).join("")
-    : `<div class="notif-item">No alerts for this week.</div>`;
+    ? alerts.map((a) => '<div class="notif-item">' + escapeHtml(a.title) + " — " + escapeHtml(a.badge) + "</div>").join("")
+    : '<div class="notif-item">No alerts for this week.</div>';
 }
 
 function renderInspectorEpisodes() {
@@ -621,73 +692,71 @@ function renderInspectorEpisodes() {
   const statusEl = document.getElementById("inspector-status");
   list.innerHTML = "";
 
-  if (!inspectedShow || !inspectedEpisodes.length) {
+  if (!currentShow || !currentEpisodes.length) {
     statusEl.textContent = "No episode list available for this show.";
     return;
   }
 
   const selectedSeason = seasonSelect.value;
-  const filtered = selectedSeason === "all"
-    ? inspectedEpisodes
-    : inspectedEpisodes.filter((ep) => String(ep.season) === String(selectedSeason));
+  const eps =
+    selectedSeason === "all"
+      ? currentEpisodes
+      : currentEpisodes.filter((ep) => String(ep.season) === String(selectedSeason));
 
-  const totalRuntime = filtered.reduce((sum, ep) => sum + (Number(ep.runtime) || 0), 0);
-  const seasonLabel = selectedSeason === "all" ? "All seasons" : `Season ${selectedSeason}`;
-  statusEl.textContent = `${seasonLabel}: ${filtered.length} episodes • Total runtime: ${formatMins(totalRuntime)}.`;
+  const totalRuntime = eps.reduce((sum, ep) => sum + (Number(ep.runtime) || 0), 0);
+  const label = selectedSeason === "all" ? "All seasons" : "Season " + selectedSeason;
+  statusEl.textContent = label + ": " + eps.length + " episodes • Total runtime: " + formatMins(totalRuntime) + ".";
 
-  filtered.slice(0, 12).forEach((ep) => {
-    const item = document.createElement("div");
-    item.className = "episode-item";
-    const code = `S${ep.season || 1}E${ep.number || "?"}`;
-    const runtimeTxt = ep.runtime ? `${ep.runtime}m` : "Runtime N/A";
-    item.textContent = `${code} — ${ep.name || "Untitled"} (${runtimeTxt})`;
-    list.appendChild(item);
+  eps.slice(0, 12).forEach((ep) => {
+    const div = document.createElement("div");
+    div.className = "episode-item";
+    const code = "S" + (ep.season || 1) + "E" + (ep.number || "?");
+    const rt = ep.runtime ? ep.runtime + "m" : "Runtime N/A";
+    div.textContent = code + " — " + (ep.name || "Untitled") + " (" + rt + ")";
+    list.appendChild(div);
   });
 }
 
 async function selectShowForDetails(show, cardEl) {
-  inspectedShow = show;
-  inspectedEpisodes = [];
+  currentShow = show;
+  currentEpisodes = [];
 
   document.querySelectorAll("#global-search-results .show-card").forEach((el) => {
     el.classList.toggle("selected", el === cardEl);
   });
 
   const inspector = document.getElementById("show-inspector");
-  const titleEl = document.getElementById("inspector-title");
-  const metaEl = document.getElementById("inspector-meta");
-  const summaryEl = document.getElementById("inspector-summary-text");
   const seasonSelect = document.getElementById("inspector-season-select");
   const statusEl = document.getElementById("inspector-status");
 
   inspector.classList.remove("hidden");
-  titleEl.textContent = show.name;
+  document.getElementById("inspector-title").textContent = show.name;
+
   const year = show.premiered ? show.premiered.slice(0, 4) : "Year N/A";
   const lang = show.language || "Language N/A";
   const genres = show.genres && show.genres.length ? show.genres.join(", ") : "Genre N/A";
-  metaEl.textContent = `${year} • ${lang} • ${genres}`;
-  summaryEl.textContent = stripHtml(show.summary) || "No summary available.";
-  seasonSelect.innerHTML = `<option value="all">All Seasons</option>`;
+  document.getElementById("inspector-meta").textContent = year + " • " + lang + " • " + genres;
+  document.getElementById("inspector-summary-text").textContent = stripHtml(show.summary) || "No summary available.";
+
+  seasonSelect.innerHTML = '<option value="all">All Seasons</option>';
   document.getElementById("inspector-episodes-list").innerHTML = "";
   statusEl.textContent = "Loading episodes from TVmaze...";
 
   try {
-    const episodes = await fetchJsonWithTimeout(
-      `https://api.tvmaze.com/shows/${encodeURIComponent(show.id)}/episodes`
-    );
-    inspectedEpisodes = Array.isArray(episodes) ? episodes : [];
+    const eps = await fetchJson("https://api.tvmaze.com/shows/" + encodeURIComponent(show.id) + "/episodes");
+    currentEpisodes = Array.isArray(eps) ? eps : [];
 
-    const seasons = [...new Set(inspectedEpisodes.map((ep) => ep.season).filter(Boolean))].sort((a, b) => a - b);
-    seasons.forEach((sNum) => {
+    const seasons = [...new Set(currentEpisodes.map((e) => e.season).filter(Boolean))].sort((a, b) => a - b);
+    for (const s of seasons) {
       const opt = document.createElement("option");
-      opt.value = String(sNum);
-      opt.textContent = `Season ${sNum}`;
+      opt.value = String(s);
+      opt.textContent = "Season " + s;
       seasonSelect.appendChild(opt);
-    });
+    }
 
     renderInspectorEpisodes();
-  } catch (err) {
-    statusEl.textContent = `Could not load episodes for ${show.name}. You can still schedule the show below.`;
+  } catch (e) {
+    statusEl.textContent = "Could not load episodes for " + show.name + ". You can still schedule the show below.";
   }
 }
 
@@ -696,6 +765,7 @@ async function searchShows(term) {
   const panel = document.getElementById("search-results-panel");
   const container = document.getElementById("global-search-results");
   const emptyEl = document.getElementById("search-empty-state");
+
   panel.classList.remove("hidden");
   container.innerHTML = "";
   emptyEl.classList.add("hidden");
@@ -708,28 +778,26 @@ async function searchShows(term) {
   localMatches.forEach((i) => container.appendChild(createCard(i)));
 
   try {
-    const results = await fetchJsonWithTimeout(
-      "https://api.tvmaze.com/search/shows?q=" + encodeURIComponent(term)
-    );
+    const results = await fetchJson("https://api.tvmaze.com/search/shows?q=" + encodeURIComponent(term));
     hideStatus();
 
     if (!Array.isArray(results) || (!results.length && !localMatches.length)) {
-      emptyEl.textContent = `No shows found for "${term}". Try another title or check your spelling.`;
+      emptyEl.textContent = 'No shows found for "' + term + '". Try another title or check your spelling.';
       emptyEl.classList.remove("hidden");
       return;
     }
 
     if (!results.length) {
-      emptyEl.textContent = `No new TVmaze matches for "${term}" (showing saved watchlist matches).`;
+      emptyEl.textContent = 'No new TVmaze matches for "' + term + '" (showing saved watchlist matches).';
       emptyEl.classList.remove("hidden");
     }
 
-    results.slice(0, 6).forEach((entry) => {
+    for (const entry of results.slice(0, 6)) {
       const s = entry.show;
-      if (!s) return;
-      const poster = normalizeHttpsUrl(s.image && s.image.medium ? s.image.medium : "");
+      if (!s) continue;
+      const poster = toHttps(s.image?.medium || "");
       const year = s.premiered ? s.premiered.slice(0, 4) : "N/A";
-      const genre = (s.genres && s.genres[0]) || "Drama";
+      const genre = s.genres?.[0] || "Drama";
 
       const card = document.createElement("div");
       card.className = "show-card";
@@ -737,13 +805,12 @@ async function searchShows(term) {
 
       const body = document.createElement("div");
       body.className = "card-body";
-      body.appendChild(buildPosterNode(poster, s.name));
+      body.appendChild(makePoster(poster, s.name));
 
       const meta = document.createElement("div");
-      meta.innerHTML = `
-        <p class="card-title">${escapeHtml(s.name)}</p>
-        <p class="card-sub">${escapeHtml(year)} • ${escapeHtml(s.language || "N/A")} • ${escapeHtml(genre)}</p>
-      `;
+      meta.innerHTML =
+        '<p class="card-title">' + escapeHtml(s.name) + "</p>" +
+        '<p class="card-sub">' + escapeHtml(year) + " • " + escapeHtml(s.language || "N/A") + " • " + escapeHtml(genre) + "</p>";
       body.appendChild(meta);
       card.appendChild(body);
 
@@ -760,13 +827,12 @@ async function searchShows(term) {
 
       const row = document.createElement("div");
       row.className = "search-add-row";
-      row.innerHTML = `
-        <select class="day-choice" aria-label="Choose day for ${escapeHtml(s.name)}">
-          <option value="backlog">Backlog</option>
-          ${FULL_DAYS.map((d, idx) => `<option value="${idx}" ${idx === 0 ? "selected" : ""}>${d}</option>`).join("")}
-        </select>
-        <button type="button" class="small-btn gold-btn add-btn">+ Add</button>
-      `;
+      row.innerHTML =
+        '<select class="day-choice" aria-label="Choose day for ' + escapeHtml(s.name) + '">' +
+        '<option value="backlog">Backlog</option>' +
+        FULL_DAYS.map((d, idx) => '<option value="' + idx + '"' + (idx === 0 ? " selected" : "") + ">" + d + "</option>").join("") +
+        "</select>" +
+        '<button type="button" class="small-btn gold-btn add-btn">+ Add</button>';
 
       const select = row.querySelector(".day-choice");
       row.querySelector(".add-btn").addEventListener("click", (e) => {
@@ -792,25 +858,20 @@ async function searchShows(term) {
           buddies: ""
         });
         saveData();
-        renderWeek();
-        renderBacklog();
-        renderDashboard();
-        renderNotifications();
-        showStatus(`Added ${s.name} to ${isBacklog ? "Backlog" : FULL_DAYS[Number(select.value)]}!`, false);
+        refreshViews();
+        showStatus("Added " + s.name + " to " + (isBacklog ? "Backlog" : FULL_DAYS[Number(select.value)]) + "!", false);
       });
 
       card.appendChild(row);
       container.appendChild(card);
-    });
-  } catch (err) {
+    }
+  } catch (e) {
     showStatus("TVmaze search failed. Showing local matches only.", true);
   }
 }
 
 function openDetail(id) {
   const modal = document.getElementById("detail-modal");
-  if (!modal) return;
-
   const item = appData.items.find((x) => String(x.id) === String(id));
   closeModals();
 
@@ -819,51 +880,51 @@ function openDetail(id) {
     return;
   }
 
-  selectedItemId = item.id;
-  document.getElementById("detail-title").textContent = `${item.title} (${item.ep || "Episode"})`;
-  document.getElementById("detail-meta").textContent = `${item.platform} • ${item.runtime}m • ${item.genre || "Show"}`;
+  selectedId = item.id;
+  document.getElementById("detail-title").textContent = item.title + " (" + (item.ep || "Episode") + ")";
+  document.getElementById("detail-meta").textContent = item.platform + " • " + item.runtime + "m • " + (item.genre || "Show");
 
   const link = document.getElementById("detail-watch-link");
   link.href = (PLATFORM_URLS[item.platform] || "https://www.google.com/search?q=") + encodeURIComponent(item.title);
 
-  document.getElementById("det-prog").value = Number(item.progress) || 0;
-  document.getElementById("det-prog-val").textContent = (Number(item.progress) || 0) + "%";
+  const prog = Number(item.progress) || 0;
+  document.getElementById("det-prog").value = prog;
+  document.getElementById("det-prog-val").textContent = prog + "%";
   document.getElementById("det-rating").value = String(item.rating || 0);
   document.getElementById("det-note").value = item.note || "";
   document.getElementById("det-buddies").value = item.buddies || "";
-  document.getElementById("det-day").value = item.dayIndex === null || item.dayIndex === undefined ? "backlog" : String(item.dayIndex);
+  document.getElementById("det-day").value = item.dayIndex == null ? "backlog" : String(item.dayIndex);
 
   modal.classList.remove("hidden");
 }
 
+// event listeners
 document.getElementById("inspector-season-select").addEventListener("change", renderInspectorEpisodes);
 
 document.getElementById("inspector-add-btn").addEventListener("click", () => {
-  if (!inspectedShow) return;
+  if (!currentShow) return;
   appData.items.push({
-    id: "tvm_" + inspectedShow.id + "_" + Date.now(),
-    title: inspectedShow.name,
+    id: "tvm_" + currentShow.id + "_" + Date.now(),
+    title: currentShow.name,
     ep: "S1 E1",
     platform: "Netflix",
-    genre: (inspectedShow.genres && inspectedShow.genres[0]) || "Drama",
+    genre: currentShow.genres?.[0] || "Drama",
     mood: "Chill",
-    runtime: inspectedShow.averageRuntime || 45,
+    runtime: currentShow.averageRuntime || 45,
     time: "8:00 PM",
     weekOffset: appData.weekOffset,
     dayIndex: 0,
     progress: 0,
     highlight: false,
     badge: "Up Next",
-    poster: normalizeHttpsUrl(inspectedShow.image && inspectedShow.image.medium ? inspectedShow.image.medium : ""),
+    poster: toHttps(currentShow.image?.medium || ""),
     rating: 0,
     note: "",
     buddies: ""
   });
   saveData();
-  renderWeek();
-  renderDashboard();
-  renderNotifications();
-  showStatus(`Added ${inspectedShow.name} to Monday's schedule.`, false);
+  refreshViews();
+  showStatus("Added " + currentShow.name + " to Monday's schedule.", false);
 });
 
 document.addEventListener("click", (e) => {
@@ -872,7 +933,7 @@ document.addEventListener("click", (e) => {
     closeModals();
     return;
   }
-  if (e.target.classList && e.target.classList.contains("modal")) {
+  if (e.target.classList?.contains("modal")) {
     closeModals();
     return;
   }
@@ -931,95 +992,14 @@ document.getElementById("retry-btn").addEventListener("click", () => {
 document.getElementById("notif-btn").addEventListener("click", (e) => {
   e.stopPropagation();
   const dd = document.getElementById("notif-dropdown");
-  const nextHidden = !dd.classList.contains("hidden");
-  dd.classList.toggle("hidden", nextHidden);
-  e.currentTarget.setAttribute("aria-expanded", String(!nextHidden));
+  const isOpen = !dd.classList.contains("hidden");
+  dd.classList.toggle("hidden", isOpen);
+  e.currentTarget.setAttribute("aria-expanded", String(!isOpen));
 });
 
 document.getElementById("open-add-modal-btn").addEventListener("click", () => {
   closeModals();
   document.getElementById("add-modal").classList.remove("hidden");
-});
-
-document.getElementById("det-prog").addEventListener("input", function () {
-  document.getElementById("det-prog-val").textContent = this.value + "%";
-});
-
-document.getElementById("det-save-btn").addEventListener("click", (e) => {
-  e.preventDefault();
-  e.stopPropagation();
-
-  const item = appData.items.find((x) => String(x.id) === String(selectedItemId));
-  if (!item) {
-    showStatus("Could not find selected item to save.", false);
-    return;
-  }
-
-  const nextProgress = Number(document.getElementById("det-prog").value);
-  const dayVal = document.getElementById("det-day").value;
-
-  item.progress = Number.isFinite(nextProgress) ? nextProgress : 0;
-  item.rating = Number(document.getElementById("det-rating").value) || 0;
-  item.note = document.getElementById("det-note").value.trim();
-  item.buddies = document.getElementById("det-buddies").value.trim();
-
-  if (dayVal === "backlog") {
-    item.dayIndex = null;
-    item.weekOffset = null;
-  } else {
-    item.dayIndex = Number(dayVal);
-    item.weekOffset = appData.weekOffset;
-  }
-
-  if (item.progress === 100 && appData.autoQueue) {
-    const nextEp = getNextEpisodeLabel(item.ep);
-    if (nextEp) item.ep = nextEp;
-  }
-
-  saveData();
-  closeModals();
-  renderWeek();
-  renderBacklog();
-  renderDashboard();
-  renderNotifications();
-  if (!document.getElementById("view-stats").classList.contains("hidden")) {
-    renderStats();
-  }
-});
-
-document.getElementById("det-watched-btn").addEventListener("click", () => {
-  const item = appData.items.find((x) => String(x.id) === String(selectedItemId));
-  if (!item) return;
-
-  item.progress = 100;
-  if (appData.autoQueue) {
-    const nextEp = getNextEpisodeLabel(item.ep);
-    if (nextEp) item.ep = nextEp;
-  }
-
-  saveData();
-  closeModals();
-  renderWeek();
-  renderBacklog();
-  renderDashboard();
-  renderNotifications();
-  if (!document.getElementById("view-stats").classList.contains("hidden")) {
-    renderStats();
-  }
-});
-
-document.getElementById("det-delete-btn").addEventListener("click", () => {
-  if (!selectedItemId) return;
-  appData.items = appData.items.filter((x) => String(x.id) !== String(selectedItemId));
-  saveData();
-  closeModals();
-  renderWeek();
-  renderBacklog();
-  renderDashboard();
-  renderNotifications();
-  if (!document.getElementById("view-stats").classList.contains("hidden")) {
-    renderStats();
-  }
 });
 
 document.getElementById("add-item-form").addEventListener("submit", (e) => {
@@ -1029,16 +1009,17 @@ document.getElementById("add-item-form").addEventListener("submit", (e) => {
 
   const dayVal = document.getElementById("add-day").value;
   const isBacklog = dayVal === "backlog";
+  const runtime = Math.max(1, Number(document.getElementById("add-runtime").value) || 45);
 
   appData.items.push({
     id: "custom_" + Date.now(),
     title,
-    ep: document.getElementById("add-ep").value.trim() || "S1 E1",
+    ep: document.getElementById("add-ep").value.trim() || "Episode",
     platform: document.getElementById("add-platform").value,
     genre: document.getElementById("add-genre").value,
     mood: document.getElementById("add-mood").value,
-    runtime: Math.max(1, Number(document.getElementById("add-runtime").value) || 45),
-    time: document.getElementById("add-time").value.trim(),
+    runtime,
+    time: isBacklog ? "" : document.getElementById("add-time").value.trim(),
     weekOffset: isBacklog ? null : appData.weekOffset,
     dayIndex: isBacklog ? null : Number(dayVal),
     progress: 0,
@@ -1052,11 +1033,11 @@ document.getElementById("add-item-form").addEventListener("submit", (e) => {
 
   saveData();
   e.target.reset();
+  document.getElementById("add-runtime").value = "45";
+  document.getElementById("add-genre").value = "Drama";
   closeModals();
-  renderWeek();
-  renderBacklog();
-  renderDashboard();
-  renderNotifications();
+  refreshViews();
+  showStatus('Added "' + title + '" to ' + (isBacklog ? "Backlog" : FULL_DAYS[Number(dayVal)]) + ".", false);
 });
 
 ["backlog-genre-filter", "backlog-runtime-filter", "backlog-mood-filter"].forEach((id) => {
@@ -1064,8 +1045,8 @@ document.getElementById("add-item-form").addEventListener("submit", (e) => {
 });
 
 document.getElementById("save-settings-btn").addEventListener("click", () => {
-  const nextName = document.getElementById("setting-name").value.trim();
-  appData.profileName = nextName || "Tess";
+  const name = document.getElementById("setting-name").value.trim();
+  appData.profileName = name || "Tess";
   appData.reminders = document.getElementById("setting-reminders").checked;
   appData.autoQueue = document.getElementById("setting-autoqueue").checked;
   saveData();
@@ -1074,11 +1055,78 @@ document.getElementById("save-settings-btn").addEventListener("click", () => {
   showStatus("Preferences saved.", false);
 });
 
-// Initial render
+document.getElementById("det-prog").addEventListener("input", (e) => {
+  document.getElementById("det-prog-val").textContent = e.target.value + "%";
+});
+
+document.getElementById("det-save-btn").addEventListener("click", () => {
+  if (!selectedId) return;
+  const item = appData.items.find((x) => String(x.id) === String(selectedId));
+  if (!item) return;
+
+  const wasDone = item.progress === 100;
+  const dayVal = document.getElementById("det-day").value;
+  const isBacklog = dayVal === "backlog";
+
+  item.progress = Number(document.getElementById("det-prog").value) || 0;
+  item.rating = Number(document.getElementById("det-rating").value) || 0;
+  item.note = document.getElementById("det-note").value.trim();
+  item.buddies = document.getElementById("det-buddies").value.trim();
+  item.dayIndex = isBacklog ? null : Number(dayVal);
+  item.weekOffset = isBacklog ? null : (item.weekOffset ?? appData.weekOffset);
+
+  let msg = 'Saved changes to "' + item.title + '".';
+  if (!wasDone && item.progress === 100 && appData.autoQueue) {
+    const next = queueNextEpisode(item);
+    if (next) msg += " Auto-queued " + next.ep + " for Week " + (48 + next.weekOffset) + ".";
+  }
+
+  saveData();
+  closeModals();
+  refreshViews();
+  showStatus(msg, false);
+});
+
+document.getElementById("det-watched-btn").addEventListener("click", () => {
+  if (!selectedId) return;
+  const item = appData.items.find((x) => String(x.id) === String(selectedId));
+  if (!item) return;
+
+  const wasDone = item.progress === 100;
+  item.progress = 100;
+  document.getElementById("det-prog").value = "100";
+  document.getElementById("det-prog-val").textContent = "100%";
+
+  let msg = 'Marked "' + item.title + '" as watched.';
+  if (!wasDone && appData.autoQueue) {
+    const next = queueNextEpisode(item);
+    if (next) msg += " Auto-queued " + next.ep + " for Week " + (48 + next.weekOffset) + ".";
+  }
+
+  saveData();
+  closeModals();
+  refreshViews();
+  showStatus(msg, false);
+});
+
+document.getElementById("det-delete-btn").addEventListener("click", () => {
+  if (!selectedId) return;
+  const idx = appData.items.findIndex((x) => String(x.id) === String(selectedId));
+  if (idx === -1) return;
+
+  const [removed] = appData.items.splice(idx, 1);
+  saveData();
+  closeModals();
+  refreshViews();
+  showStatus('Removed "' + removed.title + '" from your watchlist.', false);
+});
+
+// initial render
 applyProfileAndTheme();
 renderPlatformFilters();
 renderWeek();
+renderDashboard();
 renderBacklog();
 renderPlatforms();
-renderDashboard();
 renderNotifications();
+   
